@@ -7,7 +7,8 @@ from dataclasses import dataclass
 @dataclass
 class ProcessConfig:
     """Configuration for video processing."""
-    layout: str = "side_by_side"
+    mode: str = "side_by_side"       # "side_by_side" | "stacked" | "single" | "split"
+    single_stream_idx: int = 0       # which stream to export in single mode
     output_codec: str = "h264"
     quality: int = 18
     include_audio: bool = True
@@ -40,7 +41,21 @@ class Processor:
         else:
             video_codec = "libx264"
 
-        if config.layout == "stacked":
+        if config.mode == "single":
+            return self._build_single_cmd(ffmpeg_path, input_path, config.single_stream_idx,
+                                          output_path, config, video_codec)
+        elif config.mode == "split":
+            base, ext = os.path.splitext(output_path)
+            out1 = f"{base}_1{ext}"
+            out2 = f"{base}_2{ext}"
+            cmd1 = self._build_single_cmd(ffmpeg_path, input_path, stream1_idx,
+                                          out1, config, video_codec)
+            cmd2 = self._build_single_cmd(ffmpeg_path, input_path, stream2_idx,
+                                          out2, config, video_codec)
+            return [cmd1, cmd2]
+
+        # side_by_side or stacked (merge modes)
+        if config.mode == "stacked":
             stack_filter = "vstack=inputs=2"
         else:
             stack_filter = "hstack=inputs=2"
@@ -60,6 +75,32 @@ class Processor:
             "-i", input_path,
             "-filter_complex", filter_complex,
             "-map", "[v]",
+        ]
+
+        if config.include_audio:
+            cmd.extend(["-map", "0:a:0?", "-c:a", "aac"])
+
+        cmd.extend([
+            "-c:v", video_codec,
+            "-crf", str(config.quality),
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-y",
+            output_path,
+        ])
+
+        return cmd
+
+    def _build_single_cmd(self, ffmpeg_path, input_path, stream_idx, output_path, config, video_codec):
+        """Build a ffmpeg command to extract a single video stream."""
+        cmd = [
+            ffmpeg_path,
+            "-v", "error",
+            "-progress", "pipe:1",
+            "-fflags", "+genpts+igndts",
+            "-err_detect", "ignore_err",
+            "-i", input_path,
+            "-map", f"0:v:{stream_idx}",
         ]
 
         if config.include_audio:
