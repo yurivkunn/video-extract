@@ -1,6 +1,7 @@
 # processor.py
 import os
 import subprocess
+import time
 from dataclasses import dataclass
 
 
@@ -164,6 +165,18 @@ class Processor:
         else:
             return self._run_ffmpeg(cmds, output_path, progress_callback)
 
+    @staticmethod
+    def _format_time(seconds):
+        if seconds < 60:
+            return f"{int(seconds)}秒"
+        elif seconds < 3600:
+            m, s = divmod(int(seconds), 60)
+            return f"{m}分{s}秒"
+        else:
+            h, r = divmod(int(seconds), 3600)
+            m, s = divmod(r, 60)
+            return f"{h}时{m}分{s}秒"
+
     def _run_ffmpeg(self, cmd, output_path, progress_callback,
                     base_percent=0, percent_range=100):
         total_duration = self._get_duration(output_path)
@@ -178,6 +191,7 @@ class Processor:
             bufsize=1,
         )
 
+        start_time = time.time()
         last_percent = 0
         try:
             for line in self._current_process.stdout:
@@ -192,7 +206,15 @@ class Processor:
                         raw_pct = min(int((time_s / total_duration) * 100), 99)
                         pct = base_percent + int(raw_pct * percent_range / 100)
                         if pct > last_percent and progress_callback:
-                            progress_callback(pct, f"处理中... {pct}%")
+                            elapsed = time.time() - start_time
+                            elapsed_str = self._format_time(elapsed)
+                            if raw_pct > 0:
+                                eta = (elapsed / raw_pct) * (100 - raw_pct)
+                                eta_str = self._format_time(eta)
+                                msg = f"处理中... {pct}% | 已用时: {elapsed_str} | 预计剩余: {eta_str}"
+                            else:
+                                msg = f"处理中... {pct}% | 已用时: {elapsed_str}"
+                            progress_callback(pct, msg)
                             last_percent = pct
                     except (ValueError, IndexError):
                         pass
