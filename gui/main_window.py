@@ -20,9 +20,23 @@ from gui.progress_widget import ProgressWidget
 class MainWindow(QMainWindow):
     """Main application window for VideoExtract."""
 
+    # Signals for cross-thread communication (Qt thread-safety)
+    _progress_update = Signal(int, str)
+    _status_update = Signal(str)
+    _download_progress = Signal(int, str)
+    _analysis_complete = Signal(dict)
+    _processing_complete = Signal(bool, str)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("视频提取 - 监控视频处理工具")
+
+        # Connect signals to slots for thread-safe updates
+        self._progress_update.connect(self._on_progress_update)
+        self._status_update.connect(self._on_status_update)
+        self._download_progress.connect(self._on_download_progress)
+        self._analysis_complete.connect(self._on_analysis_complete)
+        self._processing_complete.connect(self._on_processing_complete)
         self.setMinimumSize(800, 600)
 
         self.ffmpeg_manager = FfmpegManager()
@@ -159,17 +173,15 @@ class MainWindow(QMainWindow):
         def download_thread():
             try:
                 self.ffmpeg_manager.download_ffmpeg(
-                    progress_callback=lambda pct, msg: (
-                        progress.setValue(pct),
-                        progress.setLabelText(msg)
-                    )
+                    progress_callback=lambda pct, msg: self._download_progress.emit(
+                        pct, msg)
                 )
-                progress.setValue(100)
+                self._download_progress.emit(100, "完成")
                 if self.ffmpeg_manager.is_available():
-                    QMessageBox.information(self, "成功", "ffmpeg 下载完成！")
+                    self._status_update.emit("ffmpeg 下载完成！")
                     self._update_process_button()
             except Exception as e:
-                QMessageBox.critical(self, "错误", f"下载 ffmpeg 失败: {e}")
+                self._status_update.emit(f"下载 ffmpeg 失败: {e}")
 
         threading.Thread(target=download_thread, daemon=True).start()
 
@@ -187,6 +199,7 @@ class MainWindow(QMainWindow):
         self.file_path_edit.setText(file_path)
         self.stream_group.setEnabled(False)
         self.process_btn.setEnabled(False)
+        self.browse_btn.setEnabled(False)
 
         default_output = Processor.get_default_output_path(file_path)
         self.output_path_edit.setText(default_output)
@@ -195,6 +208,7 @@ class MainWindow(QMainWindow):
 
         def analyze_thread():
             try:
+                result = {"file_path": file_path}
                 self.video_info = self.analyzer.analyze_file(file_path)
 
                 content_streams = [s for s in self.video_info.video_streams if s.has_frames]
@@ -202,12 +216,10 @@ class MainWindow(QMainWindow):
                     self.selected_streams = [content_streams[0].index, content_streams[1].index]
                 elif len(content_streams) == 1:
                     self.selected_streams = [content_streams[0].index]
-                    QMessageBox.warning(
-                        self, "警告",
-                        "只检测到 1 个有效视频流。此工具主要用于合并 2 个画面。"
-                    )
+                    result["warning"] = "只检测到 1 个有效视频流。此工具主要用于合并 2 个画面。"
                 else:
-                    QMessageBox.critical(self, "错误", "未检测到有效的视频流。")
+                    result["error"] = "未检测到有效的视频流。"
+                    self._analysis_complete.emit(result)
                     return
 
                 if self.selected_streams:
@@ -217,29 +229,42 @@ class MainWindow(QMainWindow):
                         os.path.join(os.path.dirname(file_path), ".video_extract_thumbs"),
                     )
 
-                QApplication.processEvents()
-
-                if len(self.selected_streams) >= 2:
-                    s1 = next(s for s in self.video_info.video_streams if s.index == self.selected_streams[0])
-                    s2 = next(s for s in self.video_info.video_streams if s.index == self.selected_streams[1])
-                    self.preview1.set_info(s1, self.thumbnail_paths[0] if len(self.thumbnail_paths) > 0 else "")
-                    self.preview2.set_info(s2, self.thumbnail_paths[1] if len(self.thumbnail_paths) > 1 else "")
-
-                self.stream_group.setEnabled(True)
-                self._update_process_button()
-
-                fmt = self.video_info.container_format
-                n_video = len(self.video_info.video_streams)
-                n_audio = len(self.video_info.audio_streams)
-                self.progress_widget.set_status(
-                    f"分析完成 - 格式: {fmt}, 视频流: {n_video}, 音频流: {n_audio}"
-                )
-
+                result["success"] = True
+                self._analysis_complete.emit(result)
             except Exception as e:
-                self.progress_widget.set_status(f"分析失败: {e}")
-                QMessageBox.critical(self, "错误", f"分析视频文件失败:\n{e}")
+                self._analysis_complete.emit({"error": str(e)})
 
         threading.Thread(target=analyze_thread, daemon=True).start()
+
+    def _on_analysis_complete(self, result):
+        """Slot: handle analysis result on the main thread."""
+        if "error" in result:
+            self.progress_widget.set_status(f"分析失败: {result['error']}")
+            QMessageBox.critical(self, "错误", f"分析视频文件失败:\n{result['error']}")
+            self.browse_btn.setEnabled(True)
+            return
+
+        if "warning" in result:
+            QMessageBox.warning(self, "警告", result["warning"])
+
+        if result.get("success"):
+            if len(self.selected_streams) >= 2:
+                s1 = next(s for s in self.video_info.video_streams if s.index == self.selected_streams[0])
+                s2 = next(s for s in self.video_info.video_streams if s.index == self.selected_streams[1])
+                self.preview1.set_info(s1, self.thumbnail_paths[0] if len(self.thumbnail_paths) > 0 else "")
+                self.preview2.set_info(s2, self.thumbnail_paths[1] if len(self.thumbnail_paths) > 1 else "")
+
+            self.stream_group.setEnabled(True)
+            self._update_process_button()
+
+            fmt = self.video_info.container_format
+            n_video = len(self.video_info.video_streams)
+            n_audio = len(self.video_info.audio_streams)
+            self.progress_widget.set_status(
+                f"分析完成 - 格式: {fmt}, 视频流: {n_video}, 音频流: {n_audio}"
+            )
+
+        self.browse_btn.setEnabled(True)
 
     def _on_output_browse(self):
         file_path, _ = QFileDialog.getSaveFileName(
@@ -296,33 +321,47 @@ class MainWindow(QMainWindow):
                     stream2_idx=self.selected_streams[1],
                     output_path=output_path,
                     config=config,
-                    progress_callback=self.progress_widget.update_progress,
+                    progress_callback=lambda pct, msg: self._progress_update.emit(
+                        pct, msg),
                 )
-
-                if success:
-                    self.progress_widget.finish_progress()
-                    reply = QMessageBox.question(
-                        self,
-                        "处理完成",
-                        f"视频已成功处理！\n输出: {output_path}\n\n是否打开输出文件夹？",
-                        QMessageBox.Yes | QMessageBox.No,
-                    )
-                    if reply == QMessageBox.Yes:
-                        os.startfile(os.path.dirname(output_path))
-                else:
-                    self.progress_widget.set_status("处理失败")
-
+                self._processing_complete.emit(success, output_path)
             except Exception as e:
-                self.progress_widget.set_status(f"处理出错: {e}")
-                QMessageBox.critical(self, "错误", f"处理视频时出错:\n{e}")
-
-            finally:
-                self.processing = False
-                self._update_process_button()
+                self._processing_complete.emit(False, str(e))
 
         threading.Thread(target=process_thread, daemon=True).start()
 
-    def _on_cancel(self):
+    def _on_processing_complete(self, success, output_path):
+        if success:
+            self.progress_widget.finish_progress()
+            reply = QMessageBox.question(
+                self,
+                "处理完成",
+                f"视频已成功处理！\n输出: {output_path}\n\n是否打开输出文件夹？",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply == QMessageBox.Yes:
+                os.startfile(os.path.dirname(output_path))
+        else:
+            if output_path:
+                QMessageBox.critical(self, "错误", output_path)
+            self.progress_widget.set_status("处理失败")
         self.processing = False
+        self._update_process_button()
+
+    def _on_progress_update(self, pct, msg):
+        self.progress_widget.update_progress(pct, msg)
+
+    def _on_status_update(self, msg):
+        if "ffmpeg 下载完成" in msg:
+            QMessageBox.information(self, "成功", msg)
+        elif "下载 ffmpeg 失败" in msg:
+            QMessageBox.critical(self, "错误", msg)
+
+    def _on_download_progress(self, pct, msg):
+        pass  # Progress dialog updates handled by download thread polling
+
+    def _on_cancel(self):
+        self.processor.cancel()
         self.progress_widget.set_status("已取消")
+        self.processing = False
         self._update_process_button()

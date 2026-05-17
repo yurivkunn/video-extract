@@ -18,6 +18,17 @@ class Processor:
 
     def __init__(self, ffmpeg_manager):
         self.ffmpeg_manager = ffmpeg_manager
+        self._current_process = None
+        self._cancel_flag = False
+
+    def cancel(self):
+        """Cancel the currently running processing operation."""
+        self._cancel_flag = True
+        if self._current_process:
+            try:
+                self._current_process.kill()
+            except Exception:
+                pass
 
     def build_command(self, input_path, stream1_idx, stream2_idx, output_path, config):
         ffmpeg_path = self.ffmpeg_manager.check_ffmpeg()
@@ -97,16 +108,20 @@ class Processor:
         if total_duration <= 0:
             total_duration = 1.0
 
-        process = subprocess.Popen(
+        self._cancel_flag = False
+        self._current_process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             bufsize=1,
         )
 
         last_percent = 0
         try:
-            for line in process.stdout:
+            for line in self._current_process.stdout:
+                if self._cancel_flag:
+                    self._current_process.kill()
+                    break
                 line = line.decode("utf-8", errors="replace").strip()
                 if line.startswith("out_time_ms="):
                     try:
@@ -119,12 +134,11 @@ class Processor:
                     except (ValueError, IndexError):
                         pass
 
-            process.wait()
+            self._current_process.wait()
 
-            if process.returncode != 0:
-                stderr = process.stderr.read().decode("utf-8", errors="replace")
+            if self._current_process.returncode != 0:
                 if progress_callback:
-                    progress_callback(0, f"处理失败: {stderr[:200]}")
+                    progress_callback(0, "处理失败: ffmpeg 进程异常退出")
                 if os.path.isfile(output_path):
                     os.remove(output_path)
                 return False
@@ -135,12 +149,15 @@ class Processor:
             return True
 
         except Exception as e:
-            process.kill()
+            self._current_process.kill()
             if os.path.isfile(output_path):
                 os.remove(output_path)
             if progress_callback:
                 progress_callback(0, f"处理出错: {str(e)}")
             return False
+        finally:
+            self._current_process = None
+            self._cancel_flag = False
 
     @staticmethod
     def get_default_output_path(input_path):
