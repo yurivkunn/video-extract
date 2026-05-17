@@ -52,11 +52,16 @@ class PreviewWidget(QGroupBox):
         else:
             self.thumbnail_label.setText("无预览")
 
+        parts = []
         if stream_info.width and stream_info.height:
-            info_text = f"{stream_info.codec.upper()} | {stream_info.width}x{stream_info.height}"
+            parts.append(f"{stream_info.codec.upper()} | {stream_info.width}x{stream_info.height}")
         else:
-            info_text = f"流 #{stream_info.index} | {stream_info.codec.upper()}"
-        self.info_label.setText(info_text)
+            parts.append(f"流 #{stream_info.index} | {stream_info.codec.upper()}")
+
+        if stream_info.duration > 0:
+            parts.append(f"时长: {self._format_duration(stream_info.duration)}")
+
+        self.info_label.setText(" | ".join(parts))
 
     def clear_info(self):
         self.thumbnail_label.setText("等待分析...")
@@ -95,6 +100,18 @@ class PreviewWidget(QGroupBox):
     def set_click_callback(self, callback):
         self._click_callback = callback
         self.thumbnail_label.mousePressEvent = self._on_click
+
+    @staticmethod
+    def _format_duration(seconds):
+        if seconds < 60:
+            return f"{int(seconds)}秒"
+        elif seconds < 3600:
+            m, s = divmod(int(seconds), 60)
+            return f"{m}分{s}秒"
+        else:
+            h, r = divmod(int(seconds), 3600)
+            m, s = divmod(r, 60)
+            return f"{h}时{m}分{s}秒"
 
     def _on_click(self, event):
         if self._is_selectable and self._click_callback:

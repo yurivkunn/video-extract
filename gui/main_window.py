@@ -329,8 +329,16 @@ class MainWindow(QMainWindow):
             fmt = self.video_info.container_format
             n_video = len(self.video_info.video_streams)
             n_audio = len(self.video_info.audio_streams)
+
+            # Build audio duration info
+            audio_info = ""
+            for a in self.video_info.audio_streams:
+                if a.duration > 0:
+                    from gui.preview_widget import PreviewWidget
+                    audio_info += f" 音频{a.index}({a.codec} {PreviewWidget._format_duration(a.duration)})"
+
             self.progress_widget.set_status(
-                f"分析完成 - 格式: {fmt}, 视频流: {n_video}, 音频流: {n_audio}"
+                f"分析完成 - 格式: {fmt}, 视频流: {n_video}, 音频流: {n_audio}{audio_info}"
             )
 
         self.browse_btn.setEnabled(True)

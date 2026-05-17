@@ -7,11 +7,12 @@ from dataclasses import dataclass, field
 
 @dataclass
 class StreamInfo:
-    """Information about a single video stream."""
+    """Information about a single video/audio stream."""
     index: int
     codec: str
     width: int = 0
     height: int = 0
+    duration: float = 0.0
     has_frames: bool = True
     thumbnail_path: str = ""
 
@@ -42,11 +43,21 @@ class VideoInfo:
 
         for stream in data.get("streams", []):
             codec_type = stream.get("codec_type", "")
+            stream_duration = 0.0
+            try:
+                stream_duration = float(stream.get("duration", 0))
+            except (ValueError, TypeError):
+                stream_duration = 0.0
+            # Fallback: use container duration if stream duration not available
+            if stream_duration <= 0:
+                stream_duration = info.duration
+
             si = StreamInfo(
                 index=stream.get("index", 0),
                 codec=stream.get("codec_name", "unknown"),
                 width=stream.get("width", 0),
                 height=stream.get("height", 0),
+                duration=stream_duration,
             )
             if codec_type == "video":
                 info.video_streams.append(si)
