@@ -47,8 +47,12 @@ class MainWindow(QMainWindow):
         self.thumbnail_paths = []
         self.selected_streams = []
         self.processing = False
+        self._selected_single_stream = 0
 
         self._init_ui()
+        self.side_by_side_radio.toggled.connect(self._on_mode_changed)
+        self.single_radio.toggled.connect(self._on_mode_changed)
+        self.split_radio.toggled.connect(self._on_mode_changed)
         self._check_ffmpeg()
 
     def _init_ui(self):
@@ -83,19 +87,31 @@ class MainWindow(QMainWindow):
         options_group = QGroupBox("输出选项")
         options_layout = QVBoxLayout(options_group)
 
-        layout_row = QHBoxLayout()
-        layout_label = QLabel("画面布局:")
-        layout_row.addWidget(layout_label)
-        self.layout_group = QButtonGroup(self)
+        mode_row = QHBoxLayout()
+        mode_label = QLabel("输出模式:")
+        mode_row.addWidget(mode_label)
+        self.mode_group = QButtonGroup(self)
         self.side_by_side_radio = QRadioButton("左右并排")
         self.side_by_side_radio.setChecked(True)
         self.stacked_radio = QRadioButton("上下并排")
-        self.layout_group.addButton(self.side_by_side_radio)
-        self.layout_group.addButton(self.stacked_radio)
-        layout_row.addWidget(self.side_by_side_radio)
-        layout_row.addWidget(self.stacked_radio)
-        layout_row.addStretch()
-        options_layout.addLayout(layout_row)
+        self.single_radio = QRadioButton("单独画面")
+        self.split_radio = QRadioButton("分拆输出")
+        self.mode_group.addButton(self.side_by_side_radio)
+        self.mode_group.addButton(self.stacked_radio)
+        self.mode_group.addButton(self.single_radio)
+        self.mode_group.addButton(self.split_radio)
+        mode_row.addWidget(self.side_by_side_radio)
+        mode_row.addWidget(self.stacked_radio)
+        mode_row.addWidget(self.single_radio)
+        mode_row.addWidget(self.split_radio)
+        mode_row.addStretch()
+        options_layout.addLayout(mode_row)
+
+        # Single stream selection indicator
+        self.single_select_label = QLabel("请点击选择要输出的画面")
+        self.single_select_label.setStyleSheet("color: #4a9eff; font-weight: bold;")
+        self.single_select_label.setVisible(False)
+        options_layout.addWidget(self.single_select_label)
 
         codec_row = QHBoxLayout()
         codec_label = QLabel("输出编码:")
@@ -185,6 +201,44 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=download_thread, daemon=True).start()
 
+    def _get_mode(self):
+        if self.single_radio.isChecked():
+            return "single"
+        elif self.split_radio.isChecked():
+            return "split"
+        elif self.stacked_radio.isChecked():
+            return "stacked"
+        else:
+            return "side_by_side"
+
+    def _on_mode_changed(self):
+        """Update preview selectability and output path when mode changes."""
+        mode = self._get_mode()
+        is_single = (mode == "single")
+
+        self.preview1.set_selectable(is_single)
+        self.preview2.set_selectable(is_single)
+        self.single_select_label.setVisible(is_single)
+
+        # Reset selection highlights
+        self.preview1.set_selected(False)
+        self.preview2.set_selected(False)
+        self._selected_single_stream = 0
+
+        # Update output path
+        if self.video_info:
+            self._update_output_path()
+
+    def _update_output_path(self):
+        """Update output path based on current mode."""
+        input_path = self.file_path_edit.text()
+        if not input_path:
+            return
+        mode = self._get_mode()
+        output_path = Processor.get_default_output_path(
+            input_path, mode, self._selected_single_stream)
+        self.output_path_edit.setText(output_path)
+
     def _on_browse(self):
         file_path, _ = QFileDialog.getOpenFileName(
             self,
@@ -254,6 +308,21 @@ class MainWindow(QMainWindow):
                 self.preview1.set_info(s1, self.thumbnail_paths[0] if len(self.thumbnail_paths) > 0 else "")
                 self.preview2.set_info(s2, self.thumbnail_paths[1] if len(self.thumbnail_paths) > 1 else "")
 
+                def on_preview1_click():
+                    self.preview1.set_selected(True)
+                    self.preview2.set_selected(False)
+                    self._selected_single_stream = 0
+                    self._update_output_path()
+
+                def on_preview2_click():
+                    self.preview1.set_selected(False)
+                    self.preview2.set_selected(True)
+                    self._selected_single_stream = 1
+                    self._update_output_path()
+
+                self.preview1.set_click_callback(on_preview1_click)
+                self.preview2.set_click_callback(on_preview2_click)
+
             self.stream_group.setEnabled(True)
             self._update_process_button()
 
@@ -279,12 +348,21 @@ class MainWindow(QMainWindow):
             self.output_path_edit.setText(file_path)
 
     def _update_process_button(self):
-        can_process = (
-            self.ffmpeg_manager.is_available()
-            and self.video_info is not None
-            and len(self.selected_streams) >= 2
-            and not self.processing
-        )
+        mode = self._get_mode()
+        if mode == "single":
+            can_process = (
+                self.ffmpeg_manager.is_available()
+                and self.video_info is not None
+                and len(self.selected_streams) >= 1
+                and not self.processing
+            )
+        else:
+            can_process = (
+                self.ffmpeg_manager.is_available()
+                and self.video_info is not None
+                and len(self.selected_streams) >= 2
+                and not self.processing
+            )
         self.process_btn.setEnabled(can_process)
 
     def _on_process(self):
@@ -302,8 +380,10 @@ class MainWindow(QMainWindow):
         if output_dir and not os.path.isdir(output_dir):
             os.makedirs(output_dir, exist_ok=True)
 
+        mode = self._get_mode()
         config = ProcessConfig(
-            layout="side_by_side" if self.side_by_side_radio.isChecked() else "stacked",
+            mode=mode,
+            single_stream_idx=self._selected_single_stream,
             output_codec="h264" if self.h264_radio.isChecked() else "h265",
             quality=18 if self.quality_check.isChecked() else 28,
             include_audio=self.audio_check.isChecked(),
@@ -333,14 +413,21 @@ class MainWindow(QMainWindow):
     def _on_processing_complete(self, success, output_path):
         if success:
             self.progress_widget.finish_progress()
+            mode = self._get_mode()
+            if mode == "split":
+                base = Processor.get_default_output_path(
+                    self.file_path_edit.text(), "split")
+                msg = f"视频已分拆为两个文件！\n\n画面1: {base}_1.mp4\n画面2: {base}_2.mp4\n\n是否打开输出文件夹？"
+            else:
+                msg = f"视频已成功处理！\n输出: {output_path}\n\n是否打开输出文件夹？"
             reply = QMessageBox.question(
                 self,
                 "处理完成",
-                f"视频已成功处理！\n输出: {output_path}\n\n是否打开输出文件夹？",
+                msg,
                 QMessageBox.Yes | QMessageBox.No,
             )
             if reply == QMessageBox.Yes:
-                os.startfile(os.path.dirname(output_path))
+                os.startfile(os.path.dirname(os.path.abspath(output_path)))
         else:
             if output_path:
                 QMessageBox.critical(self, "错误", output_path)
