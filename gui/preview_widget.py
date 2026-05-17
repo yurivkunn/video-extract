@@ -1,15 +1,20 @@
 # gui/preview_widget.py
 import os
 from PySide6.QtWidgets import QVBoxLayout, QLabel, QGroupBox
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap, QFont
 
 
 class PreviewWidget(QGroupBox):
     """Widget to display a video stream preview thumbnail and metadata."""
 
+    clicked = Signal()
+
     def __init__(self, title="画面", parent=None):
         super().__init__(title, parent)
+        self._is_selectable = False
+        self._is_selected = False
+        self._click_callback = None
         self._init_ui()
 
     def _init_ui(self):
@@ -33,17 +38,11 @@ class PreviewWidget(QGroupBox):
         layout.addWidget(self.info_label)
 
     def set_info(self, stream_info, thumbnail_path=""):
-        """Update the preview with stream info and thumbnail.
-
-        Args:
-            stream_info: StreamInfo object with codec, resolution info.
-            thumbnail_path: Path to thumbnail image file.
-        """
         if thumbnail_path and os.path.isfile(thumbnail_path):
             pixmap = QPixmap(thumbnail_path)
             if not pixmap.isNull():
                 scaled = pixmap.scaled(
-                    self.thumbnail_label.size(),
+                    320, 180,
                     Qt.KeepAspectRatio,
                     Qt.SmoothTransformation,
                 )
@@ -60,7 +59,43 @@ class PreviewWidget(QGroupBox):
         self.info_label.setText(info_text)
 
     def clear_info(self):
-        """Reset the preview to empty state."""
         self.thumbnail_label.setText("等待分析...")
         self.thumbnail_label.setPixmap(QPixmap())
         self.info_label.setText("")
+
+    def set_selectable(self, selectable):
+        self._is_selectable = selectable
+        cursor = Qt.PointingHandCursor if selectable else Qt.ArrowCursor
+        self.thumbnail_label.setCursor(cursor)
+        if not selectable:
+            self._is_selected = False
+            self._update_style()
+
+    def set_selected(self, selected):
+        self._is_selected = selected
+        self._update_style()
+
+    def _update_style(self):
+        if self._is_selected:
+            self.thumbnail_label.setStyleSheet(
+                "QLabel { background-color: #1a1a1a; color: #4a9eff; "
+                "border: 3px solid #4a9eff; border-radius: 8px; font-size: 14px; }"
+            )
+        elif self._is_selectable:
+            self.thumbnail_label.setStyleSheet(
+                "QLabel { background-color: #1a1a1a; color: #aaa; "
+                "border: 3px dashed #666; border-radius: 8px; font-size: 14px; }"
+            )
+        else:
+            self.thumbnail_label.setStyleSheet(
+                "QLabel { background-color: #1a1a1a; color: #666; "
+                "border: 2px dashed #444; border-radius: 8px; font-size: 14px; }"
+            )
+
+    def set_click_callback(self, callback):
+        self._click_callback = callback
+        self.thumbnail_label.mousePressEvent = self._on_click
+
+    def _on_click(self, event):
+        if self._is_selectable and self._click_callback:
+            self._click_callback()
