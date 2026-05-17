@@ -125,3 +125,13 @@ def test_build_command_split():
     assert any(a == "0:v:1" for a in commands[1])
     assert any("_1.mp4" in a for a in commands[0])
     assert any("_2.mp4" in a for a in commands[1])
+
+
+def test_get_default_output_path_by_mode():
+    """get_default_output_path respects mode parameter."""
+    input_path = r"C:\Videos\joa00088.mp4"
+    assert Processor.get_default_output_path(input_path, "side_by_side") == r"C:\Videos\joa00088_合并.mp4"
+    assert Processor.get_default_output_path(input_path, "stacked") == r"C:\Videos\joa00088_合并.mp4"
+    assert Processor.get_default_output_path(input_path, "single", 0) == r"C:\Videos\joa00088_画面1.mp4"
+    assert Processor.get_default_output_path(input_path, "single", 1) == r"C:\Videos\joa00088_画面2.mp4"
+    assert Processor.get_default_output_path(input_path, "split") == r"C:\Videos\joa00088"

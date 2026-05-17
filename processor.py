@@ -143,9 +143,30 @@ class Processor:
         if not ffmpeg_path:
             raise RuntimeError("ffmpeg not available. Please install ffmpeg.")
 
-        cmd = self.build_command(input_path, stream1_idx, stream2_idx, output_path, config)
+        cmds = self.build_command(input_path, stream1_idx, stream2_idx, output_path, config)
 
-        total_duration = self._get_duration(input_path)
+        if config.mode == "split":
+            all_ok = True
+            for i, cmd in enumerate(cmds):
+                if self._cancel_flag:
+                    break
+                if progress_callback:
+                    progress_callback(0, f"正在处理 画面{stream1_idx + i + 1} ({i+1}/2)...")
+
+                ok = self._run_ffmpeg(cmd, output_path, progress_callback,
+                                      base_percent=i*50, percent_range=50)
+                if not ok:
+                    all_ok = False
+
+            if progress_callback and all_ok:
+                progress_callback(100, "处理完成")
+            return all_ok
+        else:
+            return self._run_ffmpeg(cmds, output_path, progress_callback)
+
+    def _run_ffmpeg(self, cmd, output_path, progress_callback,
+                    base_percent=0, percent_range=100):
+        total_duration = self._get_duration(output_path)
         if total_duration <= 0:
             total_duration = 1.0
 
@@ -166,12 +187,13 @@ class Processor:
                 line = line.decode("utf-8", errors="replace").strip()
                 if line.startswith("out_time_ms="):
                     try:
-                        time_ms = int(line.split("=")[1])
-                        time_s = time_ms / 1_000_000
-                        percent = min(int((time_s / total_duration) * 100), 99)
-                        if percent > last_percent and progress_callback:
-                            progress_callback(percent, f"处理中... {percent}%")
-                            last_percent = percent
+                        time_us = int(line.split("=")[1])
+                        time_s = time_us / 1_000_000
+                        raw_pct = min(int((time_s / total_duration) * 100), 99)
+                        pct = base_percent + int(raw_pct * percent_range / 100)
+                        if pct > last_percent and progress_callback:
+                            progress_callback(pct, f"处理中... {pct}%")
+                            last_percent = pct
                     except (ValueError, IndexError):
                         pass
 
@@ -184,9 +206,6 @@ class Processor:
                     os.remove(output_path)
                 return False
 
-            if progress_callback:
-                progress_callback(100, "处理完成")
-
             return True
 
         except Exception as e:
@@ -198,9 +217,14 @@ class Processor:
             return False
         finally:
             self._current_process = None
-            self._cancel_flag = False
 
     @staticmethod
-    def get_default_output_path(input_path):
+    def get_default_output_path(input_path, mode="side_by_side", single_idx=0):
         base, ext = os.path.splitext(input_path)
-        return f"{base}_合并{ext}"
+        if mode == "single":
+            num = single_idx + 1 if single_idx >= 0 else 1
+            return f"{base}_画面{num}{ext}"
+        elif mode == "split":
+            return base  # Base only, _1/_2 added in build_command
+        else:
+            return f"{base}_合并{ext}"
