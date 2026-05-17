@@ -1,0 +1,146 @@
+# processor.py
+import os
+import subprocess
+from dataclasses import dataclass
+
+
+@dataclass
+class ProcessConfig:
+    """Configuration for video processing."""
+    layout: str = "side_by_side"
+    output_codec: str = "h264"
+    quality: int = 18
+    include_audio: bool = True
+
+
+class Processor:
+    """Builds and executes ffmpeg commands for video compositing."""
+
+    def __init__(self, ffmpeg_manager):
+        self.ffmpeg_manager = ffmpeg_manager
+
+    def build_command(self, input_path, stream1_idx, stream2_idx, output_path, config):
+        ffmpeg_path = self.ffmpeg_manager.check_ffmpeg()
+        if not ffmpeg_path:
+            raise RuntimeError("ffmpeg not available. Please install ffmpeg.")
+
+        if config.output_codec == "h265":
+            video_codec = "libx265"
+        else:
+            video_codec = "libx264"
+
+        if config.layout == "stacked":
+            stack_filter = "vstack=inputs=2"
+        else:
+            stack_filter = "hstack=inputs=2"
+
+        filter_complex = (
+            f"[0:v:{stream1_idx}]scale=iw:ih[left];"
+            f"[0:v:{stream2_idx}]scale=iw:ih[right];"
+            f"[left][right]{stack_filter}"
+        )
+
+        cmd = [
+            ffmpeg_path,
+            "-v", "error",
+            "-progress", "pipe:1",
+            "-i", input_path,
+            "-filter_complex", filter_complex,
+            "-map", "[v]",
+        ]
+
+        if config.include_audio:
+            cmd.extend(["-map", "0:a:0?", "-c:a", "aac"])
+
+        cmd.extend([
+            "-c:v", video_codec,
+            "-crf", str(config.quality),
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-y",
+            output_path,
+        ])
+
+        return cmd
+
+    def _get_duration(self, file_path):
+        ffprobe_path = self.ffmpeg_manager.check_ffprobe()
+        if not ffprobe_path:
+            return 0.0
+
+        cmd = [
+            ffprobe_path,
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            file_path,
+        ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if result.returncode == 0 and result.stdout.strip():
+                return float(result.stdout.strip())
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+        return 0.0
+
+    def process_video(self, input_path, stream1_idx, stream2_idx, output_path, config,
+                      progress_callback=None):
+        ffmpeg_path = self.ffmpeg_manager.check_ffmpeg()
+        if not ffmpeg_path:
+            raise RuntimeError("ffmpeg not available. Please install ffmpeg.")
+
+        cmd = self.build_command(input_path, stream1_idx, stream2_idx, output_path, config)
+
+        total_duration = self._get_duration(input_path)
+        if total_duration <= 0:
+            total_duration = 1.0
+
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=1,
+        )
+
+        last_percent = 0
+        try:
+            for line in process.stdout:
+                line = line.decode("utf-8", errors="replace").strip()
+                if line.startswith("out_time_ms="):
+                    try:
+                        time_ms = int(line.split("=")[1])
+                        time_s = time_ms / 1_000_000
+                        percent = min(int((time_s / total_duration) * 100), 99)
+                        if percent > last_percent and progress_callback:
+                            progress_callback(percent, f"处理中... {percent}%")
+                            last_percent = percent
+                    except (ValueError, IndexError):
+                        pass
+
+            process.wait()
+
+            if process.returncode != 0:
+                stderr = process.stderr.read().decode("utf-8", errors="replace")
+                if progress_callback:
+                    progress_callback(0, f"处理失败: {stderr[:200]}")
+                if os.path.isfile(output_path):
+                    os.remove(output_path)
+                return False
+
+            if progress_callback:
+                progress_callback(100, "处理完成")
+
+            return True
+
+        except Exception as e:
+            process.kill()
+            if os.path.isfile(output_path):
+                os.remove(output_path)
+            if progress_callback:
+                progress_callback(0, f"处理出错: {str(e)}")
+            return False
+
+    @staticmethod
+    def get_default_output_path(input_path):
+        base, ext = os.path.splitext(input_path)
+        return f"{base}_合并{ext}"
