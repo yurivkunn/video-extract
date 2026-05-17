@@ -37,13 +37,15 @@ class Processor:
         filter_complex = (
             f"[0:v:{stream1_idx}]scale=iw:ih[left];"
             f"[0:v:{stream2_idx}]scale=iw:ih[right];"
-            f"[left][right]{stack_filter}"
+            f"[left][right]{stack_filter}[v]"
         )
 
         cmd = [
             ffmpeg_path,
             "-v", "error",
             "-progress", "pipe:1",
+            "-fflags", "+genpts+igndts",
+            "-err_detect", "ignore_err",
             "-i", input_path,
             "-filter_complex", filter_complex,
             "-map", "[v]",

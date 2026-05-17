@@ -8,28 +8,34 @@ from ffmpeg_manager import FfmpegManager
 def test_check_ffmpeg_found_in_path():
     """When ffmpeg is on PATH, check_ffmpeg returns its path."""
     manager = FfmpegManager()
-    with patch("shutil.which") as mock_which:
-        mock_which.return_value = "/usr/bin/ffmpeg"
-        result = manager.check_ffmpeg()
-        assert result == "/usr/bin/ffmpeg"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        manager.app_dir = tmpdir
+        with patch("shutil.which") as mock_which:
+            mock_which.return_value = "/usr/bin/ffmpeg"
+            result = manager.check_ffmpeg()
+            assert result == "/usr/bin/ffmpeg"
 
 
 def test_check_ffprobe_found_in_path():
     """When ffprobe is on PATH, check_ffprobe returns its path."""
     manager = FfmpegManager()
-    with patch("shutil.which") as mock_which:
-        mock_which.return_value = "/usr/bin/ffprobe"
-        result = manager.check_ffprobe()
-        assert result == "/usr/bin/ffprobe"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        manager.app_dir = tmpdir
+        with patch("shutil.which") as mock_which:
+            mock_which.return_value = "/usr/bin/ffprobe"
+            result = manager.check_ffprobe()
+            assert result == "/usr/bin/ffprobe"
 
 
 def test_check_ffmpeg_not_found():
     """When ffmpeg is not available, check_ffmpeg returns None."""
     manager = FfmpegManager()
-    with patch("shutil.which") as mock_which:
-        mock_which.return_value = None
-        result = manager.check_ffmpeg()
-        assert result is None
+    with tempfile.TemporaryDirectory() as tmpdir:
+        manager.app_dir = tmpdir
+        with patch("shutil.which") as mock_which:
+            mock_which.return_value = None
+            result = manager.check_ffmpeg()
+            assert result is None
 
 
 def test_get_ffmpeg_paths_checks_local_first():
