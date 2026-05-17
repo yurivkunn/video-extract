@@ -43,15 +43,21 @@ class FfmpegManager:
     def download_ffmpeg(self, progress_callback=None):
         ffmpeg_dir = os.path.join(self.app_dir, "ffmpeg")
         os.makedirs(ffmpeg_dir, exist_ok=True)
+        extracted_files = []
         try:
-            return self._download_and_extract(ffmpeg_dir, progress_callback)
+            return self._download_and_extract(ffmpeg_dir, progress_callback, extracted_files)
         except Exception as e:
-            if os.path.exists(ffmpeg_dir):
-                for f in os.listdir(ffmpeg_dir):
-                    os.remove(os.path.join(ffmpeg_dir, f))
+            # Only remove files created during this download attempt
+            for f in extracted_files:
+                fpath = os.path.join(ffmpeg_dir, f)
+                if os.path.isfile(fpath):
+                    os.remove(fpath)
+            zip_path = os.path.join(ffmpeg_dir, "ffmpeg.zip")
+            if os.path.isfile(zip_path):
+                os.remove(zip_path)
             raise
 
-    def _download_and_extract(self, target_dir, progress_callback=None):
+    def _download_and_extract(self, target_dir, progress_callback=None, extracted_files=None):
         if progress_callback:
             progress_callback(0, "正在获取下载链接...")
 
@@ -88,17 +94,21 @@ class FfmpegManager:
         if progress_callback:
             progress_callback(70, "正在解压...")
 
-        with zipfile.ZipFile(zip_path, 'r') as zf:
-            for member in zf.namelist():
-                basename = os.path.basename(member)
-                if basename in ("ffmpeg.exe", "ffprobe.exe"):
-                    source = zf.open(member)
-                    target = os.path.join(target_dir, basename)
-                    with open(target, "wb") as out:
-                        out.write(source.read())
-                    source.close()
-
-        os.remove(zip_path)
+        try:
+            with zipfile.ZipFile(zip_path, 'r') as zf:
+                for member in zf.namelist():
+                    basename = os.path.basename(member)
+                    if basename in ("ffmpeg.exe", "ffprobe.exe"):
+                        source = zf.open(member)
+                        target = os.path.join(target_dir, basename)
+                        with open(target, "wb") as out:
+                            out.write(source.read())
+                        source.close()
+                        if extracted_files is not None:
+                            extracted_files.append(basename)
+        finally:
+            if os.path.isfile(zip_path):
+                os.remove(zip_path)
 
         if progress_callback:
             progress_callback(100, "完成")

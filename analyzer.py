@@ -120,6 +120,11 @@ class Analyzer:
         """
         ffmpeg_path = self.ffmpeg_manager.check_ffmpeg()
         if not ffmpeg_path:
+            # Without ffmpeg we can't validate stream content.
+            # Mark all streams beyond the first 2 as potentially invalid
+            # to avoid showing 16 phantom PES streams to the user.
+            for si in video_streams:
+                si.has_frames = (si.index < 2)
             return video_streams
 
         valid_streams = []
