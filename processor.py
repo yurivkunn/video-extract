@@ -146,6 +146,11 @@ class Processor:
 
         cmds = self.build_command(input_path, stream1_idx, stream2_idx, output_path, config)
 
+        # Get total duration from the input file (not output — it doesn't exist yet)
+        total_duration = self._get_duration(input_path)
+        if total_duration <= 0:
+            total_duration = 1.0
+
         if config.mode == "split":
             all_ok = True
             for i, cmd in enumerate(cmds):
@@ -154,7 +159,7 @@ class Processor:
                 if progress_callback:
                     progress_callback(0, f"正在处理 画面{stream1_idx + i + 1} ({i+1}/2)...")
 
-                ok = self._run_ffmpeg(cmd, output_path, progress_callback,
+                ok = self._run_ffmpeg(cmd, total_duration, progress_callback,
                                       base_percent=i*50, percent_range=50)
                 if not ok:
                     all_ok = False
@@ -163,7 +168,7 @@ class Processor:
                 progress_callback(100, "处理完成")
             return all_ok
         else:
-            return self._run_ffmpeg(cmds, output_path, progress_callback)
+            return self._run_ffmpeg(cmds, total_duration, progress_callback)
 
     @staticmethod
     def _format_time(seconds):
@@ -177,11 +182,8 @@ class Processor:
             m, s = divmod(r, 60)
             return f"{h}时{m}分{s}秒"
 
-    def _run_ffmpeg(self, cmd, output_path, progress_callback,
+    def _run_ffmpeg(self, cmd, total_duration, progress_callback,
                     base_percent=0, percent_range=100):
-        total_duration = self._get_duration(output_path)
-        if total_duration <= 0:
-            total_duration = 1.0
 
         self._cancel_flag = False
         self._current_process = subprocess.Popen(
@@ -221,19 +223,22 @@ class Processor:
 
             self._current_process.wait()
 
+            out_file = cmd[-1]  # Output file is always the last argument
+
             if self._current_process.returncode != 0:
                 if progress_callback:
                     progress_callback(0, "处理失败: ffmpeg 进程异常退出")
-                if os.path.isfile(output_path):
-                    os.remove(output_path)
+                if os.path.isfile(out_file):
+                    os.remove(out_file)
                 return False
 
             return True
 
         except Exception as e:
             self._current_process.kill()
-            if os.path.isfile(output_path):
-                os.remove(output_path)
+            out_file = cmd[-1]
+            if os.path.isfile(out_file):
+                os.remove(out_file)
             if progress_callback:
                 progress_callback(0, f"处理出错: {str(e)}")
             return False
