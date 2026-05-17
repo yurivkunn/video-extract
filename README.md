@@ -1,5 +1,7 @@
 # 视频提取 (VideoExtract)
 
+> 🪄 本项目完全由 AI 开发 &nbsp;|&nbsp; Built entirely by AI
+
 监控视频处理工具 — 将多流 MPEG-PS 格式的监控录像转换为标准 MP4，支持画面合并、单独提取和分拆输出。
 
 ## 功能
